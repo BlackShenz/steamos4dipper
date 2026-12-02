@@ -1,0 +1,299 @@
+#!/bin/bash
+# Handheld gamescope session for the portrait dipper panel. Replaces the
+# Steam Frame OpenVR gamescope command line.
+
+# Create run directory file for startup and stats sockets
+#   shellcheck disable=SC2030
+tmpdir="$([[ -n ${XDG_RUNTIME_DIR+x} ]] && mktemp -p "$XDG_RUNTIME_DIR" -d -t gamescope.XXXXXXX)"
+stats="${tmpdir:+$tmpdir/stats.pipe}"
+#   shellcheck disable=SC2031
+if [[ -z $tmpdir || -z ${XDG_RUNTIME_DIR+x} ]]; then
+  echo >&2 "!! Failed to find run directory in which to create stats session sockets (is \$XDG_RUNTIME_DIR set?)"
+  exit 0
+fi
+
+export GAMESCOPE_STATS="$stats"
+mkfifo -- "$stats"
+
+linkname="gamescope-stats"
+#   shellcheck disable=SC2031
+sessionlink="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/}${linkname}"
+lockfile="$sessionlink".lck
+exec 9>"$lockfile"
+if flock -n 9 && rm -f "$sessionlink" && ln -sf "$tmpdir" "$sessionlink"; then
+  echo >&2 "Claimed global gamescope stats session at \"$sessionlink\""
+else
+  echo >&2 "!! Failed to claim global gamescope stats session"
+fi
+
+export GAMESCOPE_READY_NOTIFY_SOCKET="$NOTIFY_SOCKET"
+unset NOTIFY_SOCKET
+
+if [[ -f /usr/lib/steamos/gamescope-cleanup ]]; then
+  # shellcheck disable=SC1091
+  source /usr/lib/steamos/gamescope-cleanup
+fi
+
+export XCURSOR_THEME="${XCURSOR_THEME:-steam}"
+
+# Performance overlay (mangoapp). It needs GL; use the base image's own
+# mangoapp and Turnip stack. GAMESCOPE_MANGOAPP=0 turns it off.
+MANGOAPP=0
+if [[ -x /usr/bin/mangoapp ]]; then
+  MANGOAPP=1
+fi
+if [[ "${GAMESCOPE_MANGOAPP:-auto}" == 0 ]]; then MANGOAPP=0; fi
+if [[ "$MANGOAPP" == 1 ]]; then
+  export GAMESCOPE_MANGOAPP_SOCKET_DISABLE=0
+  export STEAM_USE_MANGOAPP=1
+  export STEAM_MANGOAPP_PRESETS_SUPPORTED=1
+  export STEAM_MANGOAPP_HORIZONTAL_SUPPORTED=1
+  export STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND=1
+  # A stable name, not mktemp's random one: Steam races gamescope-session
+  # to write the real preset into this file before mangoapp's first read,
+  # and losing that race (switch to Desktop and back, a bare
+  # gamescope-session restart) left the overlay stuck on "no_display"
+  # forever, since a fresh random name each time meant Steam's last write
+  # was never seen again. Reusing one path across restarts within the same
+  # login means mangoapp's first read already has Steam's last-known-good
+  # content, so there's nothing to race.
+  MANGOHUD_CONFIGFILE="$XDG_RUNTIME_DIR/mangohud-config"
+  export MANGOHUD_CONFIGFILE
+  [[ -s "$MANGOHUD_CONFIGFILE" ]] || echo "no_display" >"$MANGOHUD_CONFIGFILE"
+else
+  export GAMESCOPE_MANGOAPP_SOCKET_DISABLE=1
+fi
+export QT_IM_MODULE="${QT_IM_MODULE:-xim}"
+export GTK_IM_MODULE="${GTK_IM_MODULE:-xim}"
+export QT_QPA_PLATFORMTHEME="${QT_QPA_PLATFORMTHEME:-kde}"
+# Compositor is Wayland (GAMESCOPE_WAYLAND_DISPLAY). Do not stamp
+# XDG_SESSION_TYPE=wayland/x11 — Steam DisplayManager then leaves wayland: modeset.
+unset XDG_SESSION_TYPE || true
+export XDG_CURRENT_DESKTOP=gamescope
+export XDG_SESSION_DESKTOP=gamescope
+export DESKTOP_SESSION=gamescope
+export QT_QPA_PLATFORM=xcb
+export _STEAM_SETENV_MANAGER=1
+
+export SteamDeck=1
+export STEAM_MULTIPLE_XWAYLANDS=1
+export STEAM_GAMESCOPE_HDR_SUPPORTED=0
+export STEAM_ENABLE_VOLUME_HANDLER="${STEAM_ENABLE_VOLUME_HANDLER:-0}"
+export SRT_URLOPEN_PREFER_STEAM=1
+export ENABLE_GAMESCOPE_WSI=1
+# No zenity pop-ups from the WSI layer (each one can start another, see
+# environment.d/62-steamos-arm-no-wsi-dialogs.conf).
+export GAMESCOPE_ZENITY_DISABLE=1
+export SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0
+export vk_xwayland_wait_ready=false
+export GAMESCOPE_DISABLE_ASYNC_FLIPS=1
+# MSM: KMS plane rotation is EINVAL on Adreno; use the compositor's rotation
+# shader when a landscape layout needs it. Portrait panels keep their native
+# W/H below so touch coordinates stay aligned.
+# A monitor on USB-C/HDMI takes over Game Mode while it's connected (like the
+# Deck): before, the panel was forced and an external screen stayed black in
+# Game Mode, which also left HDMI/DP audio silent (no stream to carry it).
+# GAMESCOPE_FORCE_INTERNAL=1 keeps the panel.
+export GAMESCOPE_FORCE_INTERNAL="${GAMESCOPE_FORCE_INTERNAL:-0}"
+export GAMESCOPE_USE_ROTATION_SHADER=1
+# Device profile is optional: systems without it keep the original handheld
+# defaults. This is user-space portability data, not a kernel/DT dependency.
+DEVICE_PROFILE_FILE="${STEAMOS_DEVICE_PROFILE:-/etc/steamos-arm/device.conf}"
+PANEL_W=1920
+PANEL_H=1080
+FORM_FACTOR=landscape
+OUTPUT_MM=177x100
+if [[ -r "$DEVICE_PROFILE_FILE" ]]; then
+  # shellcheck disable=SC1090
+  source "$DEVICE_PROFILE_FILE"
+fi
+export GAMESCOPE_FAKE_OUTPUT_MM="${GAMESCOPE_FAKE_OUTPUT_MM:-${OUTPUT_MM:-177x100}}"
+if [[ "$MANGOAPP" != 1 ]]; then
+  export STEAM_USE_MANGOAPP=0
+  export STEAM_MANGOAPP_PRESETS_SUPPORTED=0
+  export STEAM_MANGOAPP_HORIZONTAL_SUPPORTED=0
+  export STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND=1
+fi
+export STEAM_GAMESCOPE_VRR_SUPPORTED=1
+export STEAM_GAMESCOPE_HAS_TEARING_SUPPORT=1
+export STEAM_GAMESCOPE_TEARING_SUPPORTED=1
+export STEAM_GAMESCOPE_DYNAMIC_FPSLIMITER=1
+export STEAM_GAMESCOPE_NIS_SUPPORTED=1
+export STEAM_GAMESCOPE_FANCY_SCALING_SUPPORT=1
+export STEAM_USE_DYNAMIC_VRS=1
+export STEAM_GAMESCOPE_COLOR_MANAGED=1
+export STEAM_ALLOW_DRIVE_UNMOUNT=1
+export STEAM_ALLOW_DRIVE_ADOPT=1
+
+export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json}"
+export VK_DRIVER_FILES="${VK_DRIVER_FILES:-$VK_ICD_FILENAMES}"
+export SDL_GAMECONTROLLERCONFIG_FILE="${SDL_GAMECONTROLLERCONFIG_FILE:-/etc/sdl2/qcom-gamecontrollerdb.txt}"
+export SDL_VIDEO_X11_DGAMOUSE=0
+
+# FORM_FACTOR comes from the device profile. "portrait" keeps the panel's
+# native W/H and skips composition rotation so touch coordinates stay aligned;
+# other devices keep the landscape handheld behaviour below.
+case "${FORM_FACTOR:-landscape}" in
+  portrait|phone) PORTRAIT=1 ;;
+  *) PORTRAIT=0 ;;
+esac
+# Keep the same raw-touch path SteamOSforAlioth uses: gamescope mode 4 and a
+# normal libinput touchscreen with identity calibration. Pointer emulation in
+# gamescope/Xwayland made dipper hover-only; Steam understands raw touch once
+# the FTS5 driver reports real down/motion/up events.
+OUTPUT="${GAMESCOPE_OUTPUT:-}"
+if [[ -z "$OUTPUT" ]]; then
+  best_area=0
+  for card in /sys/class/drm/card*-DSI-* /sys/class/drm/card*-eDP-*; do
+    [[ -e "$card/status" ]] || continue
+    [[ "$(cat "$card/status" 2>/dev/null || true)" == connected ]] || continue
+    base="$(basename "$card")"
+    name="${base#*-}"
+    mode="$(head -1 "$card/modes" 2>/dev/null || true)"
+    if [[ "$mode" =~ ^([0-9]+)x([0-9]+) ]]; then
+      w="${BASH_REMATCH[1]}"
+      h="${BASH_REMATCH[2]}"
+      area=$((w * h))
+      if (( area > best_area )); then
+        best_area=$area
+        OUTPUT="$name"
+        PANEL_W="$w"
+        PANEL_H="$h"
+      fi
+    fi
+  done
+  OUTPUT="${OUTPUT:-DSI-1}"
+fi
+
+if (( PORTRAIT )); then
+  # Portrait phone: keep the panel's native orientation, no W/H swap.
+  W="${GAMESCOPE_WIDTH:-$PANEL_W}"
+  H="${GAMESCOPE_HEIGHT:-$PANEL_H}"
+elif [[ "$PANEL_H" -gt "$PANEL_W" ]]; then
+  W="${GAMESCOPE_WIDTH:-$PANEL_H}"
+  H="${GAMESCOPE_HEIGHT:-$PANEL_W}"
+else
+  W="${GAMESCOPE_WIDTH:-$PANEL_W}"
+  H="${GAMESCOPE_HEIGHT:-$PANEL_H}"
+fi
+# Highest refresh the panel lists. gamescope collects every listed rate into
+# its dynamic refresh table; --generate-drm-mode fixed keeps the pixel clock
+# and stretches the vertical front porch for rates in between, like the
+# listed modes do.
+REFRESH_HZ="${GAMESCOPE_REFRESH:-}"
+MIN_HZ=60
+MAX_HZ="$(/usr/lib/steamos/panel-modes --max "$OUTPUT" 2>/dev/null)"
+[[ "$MAX_HZ" =~ ^[0-9]+$ ]] || MAX_HZ=60
+(( MAX_HZ >= 60 )) || MAX_HZ=60
+# Start the Steam UI at 60 Hz: at 144 it redraws menus 144x/s, which roughly
+# doubles UI GPU/CPU load (heat, fan, sluggishness). Steam's refresh slider
+# (STEAM_DISPLAY_REFRESH_LIMITS) still reaches MAX_HZ per game.
+REFRESH_HZ="${REFRESH_HZ:-60}"
+# Steam reads two numbers here as a range and offers every rate in it, so the
+# frame limiter fills with values the panel can only reach by stretching its
+# timing. Hand it the rates the panel actually lists instead (e.g. 60,90,120
+# -> limits 30/60/90/120). Only a panel that lists a single rate above 60 Hz
+# gets the old 60-to-max range, so it still has a slider.
+PANEL_RATES="$(/usr/lib/steamos/panel-modes --rates "$OUTPUT" 2>/dev/null)"
+if [[ "$PANEL_RATES" =~ ^[0-9]+(,[0-9]+)+$ ]]; then
+  export STEAM_DISPLAY_REFRESH_LIMITS="${STEAM_DISPLAY_REFRESH_LIMITS:-${PANEL_RATES}}"
+elif (( MAX_HZ > 60 )); then
+  export STEAM_DISPLAY_REFRESH_LIMITS="${STEAM_DISPLAY_REFRESH_LIMITS:-${MIN_HZ},${MAX_HZ}}"
+fi
+
+# Panel orientation override (GAMESCOPE_ORIENTATION=left|right|normal|
+# upsidedown). Portrait devices keep native orientation above; other layouts
+# can opt in here.
+PANEL_ORIENT="${GAMESCOPE_ORIENTATION:-}"
+
+GAMESCOPE_SESSION_TARGET="${GAMESCOPE_SESSION_TARGET:-gamescope-session.target}"
+WATCH_SERVICE=""
+
+# DRM backend = Wayland compositor + Xwayland. Steam paints on X11 (:0 / xcb).
+# --backend wayland/sdl would nest inside another compositor and drop the panel.
+GAMESCOPE_ARGS=(
+  --backend drm
+  --prefer-output "$OUTPUT"
+)
+if [[ "$GAMESCOPE_FORCE_INTERNAL" == 1 ]]; then
+  GAMESCOPE_ARGS+=(--force-internal)
+fi
+GAMESCOPE_ARGS+=(
+  --scaler fit
+  --filter linear
+  --steam
+  --xwayland-count 2
+  --adaptive-sync
+  --default-touch-mode 4
+  --hide-cursor-delay 3000
+  --framerate-limit 0
+  --max-scale 2
+  --output-width "$W"
+  --output-height "$H"
+  --nested-width "$W"
+  --nested-height "$H"
+  --nested-refresh "$REFRESH_HZ"
+  --generate-drm-mode fixed
+  -T "$stats"
+)
+if (( PORTRAIT )); then
+  # Native portrait: no rotation at all. Rotating only the picture while
+  # touch stays in panel coordinates makes taps miss.
+  :
+else
+  # Shader rotation composites anyway; say so explicitly (MSM default).
+  #
+  # --use-rotation-shader exists only in this project's patched gamescope.
+  # A port that runs the stock binary -- Xiaomi alioth keeps Valve's
+  # gamescope 3.16.30 untouched -- does not merely ignore the flag, it dies
+  # on it: "gamescope: unrecognized option '--use-rotation-shader'". The
+  # session then fails every start, sddm relogins forever and the screen
+  # never lights up (measured on alioth 2026-10-23). Probe for the flag and
+  # fall back to the stock option that composites the same way.
+  if [[ -z "${HAS_ROTATION_SHADER:-}" ]]; then
+    if gamescope --help 2>&1 | grep -q -- '--use-rotation-shader'; then
+      HAS_ROTATION_SHADER=1
+    else
+      HAS_ROTATION_SHADER=0
+    fi
+  fi
+  if [[ "$HAS_ROTATION_SHADER" != 1 ]]; then
+    GAMESCOPE_ARGS+=(--force-composition-rotation --force-composition)
+  else
+    GAMESCOPE_ARGS+=(--use-rotation-shader --force-composition)
+  fi
+fi
+if [[ -n "$PANEL_ORIENT" ]]; then
+  GAMESCOPE_ARGS+=(--force-orientation "$PANEL_ORIENT")
+fi
+if [[ "$MANGOAPP" == 1 ]]; then
+  GAMESCOPE_ARGS+=(--mangoapp)
+fi
+
+if [[ -f /usr/share/holo/holo-cursor.png ]]; then
+  GAMESCOPE_ARGS+=(--cursor /usr/share/holo/holo-cursor.png --cursor-scale-height 720)
+fi
+
+if [[ "${GAMESCOPE_SESSION_TARGET}" != "gamescope-session.target" ]]; then
+  WATCH_SERVICE="steamvr-nested-desktop.service"
+fi
+
+# mangoapp sizes its text in pixels for the Deck's 800 lines, so on tall
+# panels the performance overlay was a sliver in the corner. Scale it to the
+# panel; read_cfg keeps Steam's preset file (MANGOHUD_CONFIGFILE) in use,
+# which MANGOHUD_CONFIG alone skips.
+if [[ "$MANGOAPP" == 1 && -z "${MANGOHUD_CONFIG:-}" && "$H" -gt 1200 ]]; then
+  MANGOHUD_CONFIG="read_cfg,font_scale=$(awk -v h="$H" 'BEGIN { printf "%.1f", h / 800 }')"
+  export MANGOHUD_CONFIG
+fi
+
+# Steam (steam.service) does not inherit this script's environment, and the
+# gamescope-onready import races Steam's start: Steam then has no refresh-rate
+# slider (only 144/n frame limits) and no STEAM_USE_MANGOAPP. Hand the Steam
+# session vars over through a file steam.service reads at start.
+env | grep -E '^(STEAM_DISPLAY_REFRESH_LIMITS|STEAM_USE_MANGOAPP|STEAM_MANGOAPP_[A-Z_]+|STEAM_DISABLE_MANGOAPP_ATOM_WORKAROUND|GAMESCOPE_MANGOAPP_SOCKET_DISABLE|MANGOHUD_CONFIGFILE|MANGOHUD_CONFIG)=' \
+  >"$XDG_RUNTIME_DIR/gamescope-steam.env" 2>/dev/null || true
+
+echo >&2 "gamescope-session: output=$OUTPUT panel=${PANEL_W}x${PANEL_H} nested=${W}x${H}@${REFRESH_HZ} max=${MAX_HZ} mangoapp=${MANGOAPP} orientation=${PANEL_ORIENT:-auto}"
+
+exec gamescope "${GAMESCOPE_ARGS[@]}" -- /usr/lib/steamos/gamescope-onready ${WATCH_SERVICE:-}

@@ -1,0 +1,88 @@
+From: steamos4dipper <dipper@local>
+Subject: [PATCH] i2c: qcom-geni: restore GPI state after s2idle
+
+On SDM845 the GENI GPI channel context is lost across s2idle.  The first
+transfer after resume fails with "DMA txn failed" and only the error
+path's dmaengine_terminate_sync() gets the channels back, so clients that
+talk to their chip from a system-resume callback (stmfts reads its
+configuration there) see a one-shot -EIO and the touch controller stays
+in reset-scan mode.
+
+Reset the GPI channels proactively on the first transfer after resume.
+This keeps the stock 7.1.2 geni driver -- do not replace it with the
+sdm845-mainline backport.
+
+The completion IRQ deliberately keeps plain IRQF_NO_AUTOEN: the driver
+already disables it in runtime_suspend() and re-enables it through
+pm_runtime_get_sync() in the transfer path, so IRQF_NO_SUSPEND and
+IRQF_EARLY_RESUME would have no effect while making the line look armed
+across suspend.
+---
+--- a/drivers/i2c/busses/i2c-qcom-geni.c
++++ b/drivers/i2c/busses/i2c-qcom-geni.c
+@@ -118,6 +118,7 @@
+ 	struct dma_chan *rx_c;
+ 	bool no_dma;
+ 	bool gpi_mode;
++	bool gpi_needs_reset;
+ 	bool abort_done;
+ 	bool is_tx_multi_desc_xfer;
+ 	u32 num_msgs;
+@@ -922,6 +923,32 @@
+ 		return ret;
+ 	}
+ 
++	/*
++	 * On SDM845 the GPI channel state is lost across s2idle.  The first
++	 * transfer after resume fails with "DMA txn failed" and only the
++	 * error path's dmaengine_terminate_sync() restores the channels.
++	 * Reset them proactively before that first transfer so clients such
++	 * as stmfts, which read their configuration from their resume
++	 * callback, do not see a one-shot -EIO.
++	 *
++	 * The flag is cleared only once both channels were terminated, so a
++	 * failed attempt is retried by the next transfer.
++	 */
++	if (READ_ONCE(gi2c->gpi_needs_reset)) {
++		if (gi2c->gpi_mode) {
++			ret = dmaengine_terminate_sync(gi2c->rx_c);
++			if (!ret)
++				ret = dmaengine_terminate_sync(gi2c->tx_c);
++			if (ret)
++				dev_warn(gi2c->se.dev,
++					 "failed to reset GPI channels: %d\n", ret);
++			else
++				WRITE_ONCE(gi2c->gpi_needs_reset, false);
++		} else {
++			WRITE_ONCE(gi2c->gpi_needs_reset, false);
++		}
++	}
++
+ 	qcom_geni_i2c_conf(gi2c);
+ 
+ 	if (gi2c->gpi_mode)
+@@ -1045,7 +1072,12 @@
+ 	spin_lock_init(&gi2c->lock);
+ 	platform_set_drvdata(pdev, gi2c);
+ 
+-	/* Keep interrupts disabled initially to allow for low-power modes */
++	/*
++	 * Keep interrupts disabled initially to allow for low-power modes.
++	 * No NO_SUSPEND/EARLY_RESUME here: geni_i2c_runtime_suspend() already
++	 * disables this IRQ and the transfer path re-enables it through
++	 * pm_runtime_get_sync(), so the normal IRQ resume phase is irrelevant.
++	 */
+ 	ret = devm_request_irq(dev, gi2c->irq, geni_i2c_irq, IRQF_NO_AUTOEN,
+ 			       dev_name(dev), gi2c);
+ 	if (ret)
+@@ -1246,6 +1278,10 @@
+ 
+ 	i2c_mark_adapter_suspended(&gi2c->adap);
+ 
++	/* GPI channel context is lost across s2idle on SDM845. */
++	if (gi2c->gpi_mode)
++		WRITE_ONCE(gi2c->gpi_needs_reset, true);
++
+ 	if (!gi2c->suspended) {
+ 		geni_i2c_runtime_suspend(dev);
+ 		pm_runtime_disable(dev);

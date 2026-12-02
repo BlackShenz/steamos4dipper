@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Grow rootfs to the whole userdata partition. Sentinel is removed only after
+# resize succeeds, so a power loss leaves the marker for the next boot.
+set -euo pipefail
+ROOT_MNT="${DIPPER_FIRSTBOOT_ROOT:-/}"
+SENTINEL="${ROOT_MNT%/}/var/lib/dipper-firstboot-pending"
+log() { echo "dipper-firstboot: $*"; }
+
+[[ -e "$SENTINEL" ]] || { log "哨兵不在，已经跑过"; exit 0; }
+dev="$(findmnt -no SOURCE -T "$ROOT_MNT")"
+[[ -b "$dev" ]] || { log "根设备 '$dev' 不是块设备，保留哨兵"; exit 1; }
+fstype="$(findmnt -no FSTYPE -T "$ROOT_MNT")"
+if [[ "$fstype" != ext4 ]]; then
+  log "根文件系统 '$fstype' 不是 ext4，跳过 resize 并清除哨兵"
+  rm -f "$SENTINEL"
+  exit 0
+fi
+log "根设备 $dev，分区 $(( $(blockdev --getsize64 "$dev") / 1024 / 1024 )) MiB"
+resize2fs "$dev"
+rm -f "$SENTINEL"
+log "完成"

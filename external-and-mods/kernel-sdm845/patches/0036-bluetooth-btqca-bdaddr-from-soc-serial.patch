@@ -1,0 +1,160 @@
+From: dipper-port
+Subject: [PATCH] Bluetooth: btqca: derive BD_ADDR from the SoC serial number
+
+The WCN3990 on Xiaomi Mi 8 boards has no usable address of its own: the
+bootloader passes no local-bd-address in DT and the NVM inside crnv21.bin
+holds the generic one, so qca_check_bdaddr() leaves the controller
+HCI_UNCONFIGURED and bluez/mgmt never expose a usable adapter.
+
+Reading the factory address from persist/wlan_bt/bt.mac would need a
+mounted vendor partition plus a userspace helper that writes it through
+MGMT on every boot. Deriving it from socinfo's SoC serial instead keeps
+everything in the driver, gives every unit a different address (the serial
+is per-device), and keeps it stable across reboots so pairings survive.
+
+socinfo exposes the serial because the value is only reachable from SMEM
+there; btqca is a module and cannot read SMEM itself.
+
+A DT-provided local-bd-address still wins: hdev->public_addr is set by the
+hci core before setup, and that path is left untouched.
+
+--- a/drivers/soc/qcom/socinfo.c
++++ b/drivers/soc/qcom/socinfo.c
+@@ -225,6 +225,19 @@
+ };
+ #endif /* CONFIG_DEBUG_FS */
+ 
++/*
++ * SoC serial number as a decimal string, e.g. "1069743628".
++ *
++ * WCN3990 boards have no usable address burned in flash: the bootloader
++ * passes no local-bd-address in DT and crnv21.bin carries no address, so
++ * btqca leaves the controller HCI_UNCONFIGURED. Deriving the address from
++ * this serial gives every unit its own stable address without a per-device
++ * DT blob or a userspace service. Not every board populates the SMEM field,
++ * so consumers must cope with NULL.
++ */
++const char *qcom_serial_number;
++EXPORT_SYMBOL_GPL(qcom_serial_number);
++
+ struct qcom_socinfo {
+ 	struct soc_device *soc_dev;
+ 	struct soc_device_attribute attr;
+@@ -902,6 +915,8 @@
+ 							le32_to_cpu(info->serial_num));
+ 		if (!qs->attr.serial_number)
+ 			return -ENOMEM;
++
++		qcom_serial_number = qs->attr.serial_number;
+ 	}
+ 
+ 	qs->soc_dev = soc_device_register(&qs->attr);
+--- a/drivers/bluetooth/btqca.c
++++ b/drivers/bluetooth/btqca.c
+@@ -13,6 +13,74 @@
+ 
+ #include "btqca.h"
+ 
++extern const char *qcom_serial_number;
++
++static int qca_hex_nibble(char c)
++{
++	if (c >= '0' && c <= '9')
++		return c - '0';
++	if (c >= 'a' && c <= 'f')
++		return c - 'a' + 10;
++	if (c >= 'A' && c <= 'F')
++		return c - 'A' + 10;
++
++	return -1;
++}
++
++/* Derive a stable, per-device BD_ADDR from the SoC serial number.
++ *
++ * Some WCN3990 boards carry no address of their own: DT has no
++ * local-bd-address and the NVM in crnv21.bin holds the generic one, so the
++ * controller comes up HCI_UNCONFIGURED and bluez never sees an adapter.
++ * Reading the address from a vendor partition would need a per-device
++ * mounted partition and a userspace helper; deriving it from socinfo's
++ * serial instead gives every unit its own address that survives reboots, so
++ * pairings keep working, with nothing outside the driver.
++ *
++ * Layout is the Atheros OUI plus the last three hex-digit pairs of the
++ * decimal serial, so "1069743628" becomes 00:03:7F:74:36:28. bdaddr_t is
++ * little endian in memory: b[5] is the octet printed first.
++ *
++ * The WLAN MAC in ath10k is derived the same way but with the
++ * locally-administered bit set (02:03:7F), so the two never collide.
++ */
++static int generate_bdaddr_from_serial(struct hci_dev *hdev, bdaddr_t *bdaddr)
++{
++	const char *serial = qcom_serial_number;
++	size_t len;
++	int i;
++
++	if (!serial) {
++		bt_dev_err(hdev, "no SoC serial number; cannot derive BD_ADDR");
++		return -EINVAL;
++	}
++
++	len = strlen(serial);
++	if (len < 6) {
++		bt_dev_err(hdev, "SoC serial number too short (%zu) for BD_ADDR", len);
++		return -EINVAL;
++	}
++
++	bdaddr->b[5] = 0x00;
++	bdaddr->b[4] = 0x03;
++	bdaddr->b[3] = 0x7f;
++
++	for (i = 0; i < 3; i++) {
++		int hi = qca_hex_nibble(serial[len - 6 + i * 2]);
++		int lo = qca_hex_nibble(serial[len - 6 + i * 2 + 1]);
++
++		if (hi < 0 || lo < 0) {
++			bt_dev_err(hdev, "non-hex SoC serial suffix '%.6s'",
++				   serial + len - 6);
++			return -EINVAL;
++		}
++
++		bdaddr->b[2 - i] = (hi << 4) | lo;
++	}
++
++	return 0;
++}
++
+ int qca_read_soc_version(struct hci_dev *hdev, struct qca_btsoc_version *ver,
+ 			 enum qca_btsoc_type soc_type)
+ {
+@@ -1008,6 +1076,31 @@
+ 		break;
+ 	}
+ 
++	/* A DT-provided local-bd-address arrives as hdev->public_addr and wins:
++	 * qca_check_bdaddr() returns immediately in that case. Otherwise derive
++	 * the address from the SoC serial so every unit gets its own stable
++	 * address, and mark it invalid so hci_sync programs it after this setup
++	 * stage finishes -- the controller loses BD_ADDR on every firmware
++	 * download, and setup can run more than once per boot, so writing it
++	 * here alone would be undone by the init sequence that follows.
++	 */
++	if (!bacmp(&hdev->public_addr, BDADDR_ANY)) {
++		bdaddr_t generated;
++		int err_gen;
++
++		err_gen = generate_bdaddr_from_serial(hdev, &generated);
++		if (err_gen) {
++			bt_dev_warn(hdev, "cannot derive BD_ADDR from SoC serial (%d)",
++				    err_gen);
++		} else {
++			bacpy(&hdev->public_addr, &generated);
++			bacpy(&hdev->bdaddr, &generated);
++			hci_set_quirk(hdev, HCI_QUIRK_INVALID_BDADDR);
++			bt_dev_info(hdev, "BD_ADDR %pMR derived from SoC serial",
++				    &generated);
++		}
++	}
++
+ 	err = qca_check_bdaddr(hdev, &config);
+ 	if (err)
+ 		return err;

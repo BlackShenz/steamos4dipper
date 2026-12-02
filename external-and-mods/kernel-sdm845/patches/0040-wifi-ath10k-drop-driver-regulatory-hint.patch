@@ -1,0 +1,42 @@
+From: dipper-port
+Subject: [PATCH] wifi: ath10k: do not pin wiphy regdomain from EEPROM
+
+ath10k submits the board/EEPROM alpha2 with regulatory_hint() after
+registering the wiphy. cfg80211 then keeps that domain private in
+wiphy->regd, so a later userspace USER hint ("iw reg set") only changes
+the global domain: iw reg get shows global CN and phy#0 US at the same
+time. Dipper selects its country at runtime from
+/etc/steamos-arm/regulatory.conf, so the driver hint must not win.
+
+Drop the hint; with no private wiphy domain the userspace hint is the
+single effective country for both global and phy.
+
+---
+
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -10409,19 +10409,14 @@
+ 		ar->hw->wiphy->software_iftypes |= BIT(NL80211_IFTYPE_AP_VLAN);
+ 	}
+ 
+-	if (!ath_is_world_regd(&ar->ath_common.reg_world_copy) &&
+-	    !ath_is_world_regd(&ar->ath_common.regulatory)) {
+-		ret = regulatory_hint(ar->hw->wiphy,
+-				      ar->ath_common.regulatory.alpha2);
+-		if (ret)
+-			goto err_unregister;
+-	}
++	/*
++	 * Do not submit the board/EEPROM alpha2 as a driver regulatory hint.
++	 * That pins wiphy->regd to a private domain which a later userspace
++	 * "iw reg set" cannot replace, defeating the runtime country config.
++	 */
+ 
+ 	return 0;
+ 
+-err_unregister:
+-	ieee80211_unregister_hw(ar->hw);
+-
+ err_dfs_detector_exit:
+ 	if (IS_ENABLED(CONFIG_ATH10K_DFS_CERTIFIED) && ar->dfs_detector)
+ 		ar->dfs_detector->exit(ar->dfs_detector);

@@ -1,0 +1,45 @@
+From: dipper-port
+Subject: [PATCH] remoteproc: qcom_q6v5_mss: let the board opt into auto-boot
+
+Upstream hardcodes rproc->auto_boot = false so that userspace (rmtfs) can
+provide the modem's EFS data before the firmware starts. That puts a userspace
+dependency on every Wi-Fi user of the SoC: on SDM845 the WCN3990 WLAN firmware
+runs inside a modem protection domain, so nothing wireless works until the
+modem is up.
+
+A board where the firmware is already reachable at probe time can skip that
+dependency. The load is asynchronous (request_firmware_nowait), so opting in
+does not delay boot.
+
+dipper opts in via "qcom,auto-boot" in &mss_pil: its rootfs is mounted at 2.2 s
+inside the initramfs while this probes at 5.4 s.
+
+Measured on dipper without the property: the modem stays "offline" from the
+5.4 s probe onwards (checked at 327 s uptime) and wlan0 never appears, even
+though the WLFW QMI lookup is already registered by the driver.
+
+--- 
+
+--- a/drivers/remoteproc/qcom_q6v5_mss.c
++++ b/drivers/remoteproc/qcom_q6v5_mss.c
+@@ -2095,7 +2095,19 @@
+ 		return -ENOMEM;
+ 	}
+ 
+-	rproc->auto_boot = false;
++	/*
++	 * Upstream defaults this to false so that userspace (rmtfs) can hand the
++	 * modem its EFS data before the firmware starts. A board can opt in with
++	 * "qcom,auto-boot" when the root filesystem holding the firmware is
++	 * already mounted by the time this probes -- the load below is
++	 * asynchronous (request_firmware_nowait), so it does not delay boot.
++	 *
++	 * dipper needs this: on SDM845 the WCN3990 WLAN firmware runs inside a
++	 * modem protection domain, so Wi-Fi cannot work until the modem is up,
++	 * and there is no userspace component that starts it on this board.
++	 */
++	rproc->auto_boot = of_property_read_bool(pdev->dev.of_node,
++						 "qcom,auto-boot");
+ 	rproc_coredump_set_elf_info(rproc, ELFCLASS32, EM_NONE);
+ 
+ 	qproc = rproc->priv;

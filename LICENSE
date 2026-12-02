@@ -1,0 +1,49 @@
+# Licenses
+
+本仓库是把 SteamOS 带到 Xiaomi Mi 8（dipper / SDM845）的移植工程，由许多开源
+组件组成。每个组件适用各自的许可证，本文件说明项目自有部分的授权。
+
+## 项目自有代码
+
+`make-steamos-dipper.sh`、`build-dipper-kernel.sh`、`flash-dipper.sh`、
+`scripts/`、`dipper-overlay/`、`external-and-mods/kernel-sdm845/patches/`、
+`external-and-mods/kernel-sdm845/dts/` 以及 `docs/` 中由本项目撰写的部分，
+按 [GNU GPL Version 2](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)
+授权。
+
+选 GPL-2.0 是因为其中最大的一块是 Linux 内核补丁与设备树，内核本身即
+GPL-2.0；用同一许可证可以避免分发时的授权叠加问题。
+
+## 厂商与上游代码树
+
+`external-and-mods/` 下除上条列出的自有部分外，其余是上游项目的源码或副本，
+各自保留原许可证；InputPlumber 与 libiio 不随仓库分发，构建时下载到
+`work/inputplumber/`：
+
+| 目录 | 上游 | 许可 |
+|---|---|---|
+| `work/inputplumber/`（构建时下载，不入库） | ShadowBlip/InputPlumber | GPL-3.0-or-later |
+| `work/inputplumber/libiio-src/`（构建时下载，不入库） | analogdevicesinc/libiio | LGPL-2.1 |
+| `external-and-mods/kernel-common/` | 本项目与上游拼装 | GPL-2.0 |
+
+分发或再使用时请核对各目录内的 LICENSE 原文。
+
+## Valve SteamOS 与 Steam
+
+Steam、SteamOS、Steam Deck 及相关标识是 Valve Corporation 的商标。
+
+本仓库 **不分发** Valve 官方 SteamOS 根文件系统、Steam 客户端二进制或其
+他专有组件。构建脚本从 Valve 的公开渠道获取 rootfs 容器与 Steam 客户端，
+是否使用受 Valve 条款约束。本仓库只包含让这些组件在 dipper 上运行所需的
+适配代码。
+
+## 设备固件
+
+蓝牙、Wi-Fi、GPU、ADSP 等固件由 `scripts/extract-dipper-firmware.sh` 从
+用户自己设备的分区中提取，**不进入版本库**。`.gitignore` 已排除固件与
+构建产物。使用提取出的固件时请遵守其原始授权，不要随仓库再分发。
+
+## 免责声明
+
+这是非官方移植，与 Valve、Xiaomi 无关，也不受其支持。刷机会擦除设备数据，
+并有变砖风险，请自行评估。

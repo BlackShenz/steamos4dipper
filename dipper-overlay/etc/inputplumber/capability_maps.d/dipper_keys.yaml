@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/capability_map_v2.json
+version: 2
+kind: CapabilityMap
+name: @DEVICE_NAME@ hardware keys
+id: dipper_keys
+
+mapping:
+  - name: Steam (volume up)
+    source_events:
+      - evdev: {event_type: KEY, event_code: KEY_VOLUMEUP, value_type: button}
+    target_event:
+      gamepad: {button: Guide}
+
+  - name: Quick Access (volume down)
+    source_events:
+      - evdev: {event_type: KEY, event_code: KEY_VOLUMEDOWN, value_type: button}
+    target_event:
+      gamepad: {button: QuickAccess}

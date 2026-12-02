@@ -1,0 +1,842 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Device tree for the Xiaomi Mi 8 (dipper).
+ *
+ * Built against the ROCKNIX SDM845 7.1.2 baseline (see soc.env for the pinned
+ * kernel version). Derived from sdm845-xiaomi-beryllium-common.dtsi (same SoC
+ * and PMICs); values were checked against the downstream dipper DT
+ * (LineageOS lineage-21) and the reserved-memory map printed by the stock MIUI
+ * kernel on this phone.
+ *
+ * Enabled: CPU, UFS, USB (peripheral, for USB networking), RPMh regulators,
+ * buttons and hall sensor, haptics, Bluetooth (WCN3990 on UART6), the GPU
+ * (Adreno 630), the touchscreen (ST FTS5 on i2c14), the PMI8998 charger and
+ * fuel gauge, the display (Samsung EA8074 cmd-mode panel on DSI0; needs the
+ * panel-samsung-ea8074 driver) and audio (ADSP, WCD9340 codec, TAS2557
+ * speaker amplifier).
+ *
+ * Wi-Fi (WCN3990 / ath10k_snoc): enabled. Its wlanmdsp.mbn is sideloaded to
+ * the modem DSP by tqftpserv, so the MSS PIL must be brought up too; the
+ * stock-signed modem/mba/wlanmdsp blobs come from the user's own ROM. The
+ * bring-up unit has a known failed RF transceiver (modem crash-loops on
+ * stock too), so a real Wi-Fi link still needs verification on healthy
+ * hardware. SLPI/CDSP and cameras remain disabled.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/arm/qcom,ids.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+#include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+#include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6asm.h>
+#include "sdm845.dtsi"
+#include "sdm845-wcd9340.dtsi"
+#include "pm8998.dtsi"
+#include "pmi8998.dtsi"
+
+/*
+ * Firmware carve-outs differ from upstream sdm845.dtsi; the addresses below
+ * match what the stock kernel reserved on this phone.
+ */
+/delete-node/ &tz_mem;
+/delete-node/ &adsp_mem;
+/delete-node/ &wlan_msa_mem;
+/delete-node/ &mpss_region;
+/delete-node/ &venus_mem;
+/delete-node/ &cdsp_mem;
+/delete-node/ &mba_region;
+/delete-node/ &slpi_mem;
+/delete-node/ &spss_mem;
+/delete-node/ &rmtfs_mem;
+
+/ {
+	model = "Xiaomi Mi 8";
+	compatible = "xiaomi,dipper", "qcom,sdm845";
+	chassis-type = "handset";
+
+	/* required for bootloader to select correct board */
+	qcom,board-id = <55 0>;
+	qcom,msm-id = <QCOM_ID_SDM845 0x20001>;
+
+	aliases {
+		serial1 = &uart6;
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		autorepeat;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&vol_up_pin_a &hall_sensor_default>;
+
+		key-vol-up {
+			label = "Volume Up";
+			linux,code = <KEY_VOLUMEUP>;
+			gpios = <&pm8998_gpios 6 GPIO_ACTIVE_LOW>;
+		};
+
+		/* Magnetic cover sensor, "hall_key" on GPIO 124 downstream */
+		switch-hall {
+			label = "Hall Effect Sensor";
+			gpios = <&tlmm 124 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LID>;
+			linux,can-disable;
+			wakeup-source;
+		};
+	};
+
+	reserved-memory {
+		tz_mem: memory@86200000 {
+			reg = <0 0x86200000 0 0x4900000>;
+			no-map;
+		};
+
+		adsp_mem: memory@8c500000 {
+			reg = <0 0x8c500000 0 0x1e00000>;
+			no-map;
+		};
+
+		wlan_msa_mem: memory@8e300000 {
+			reg = <0 0x8e300000 0 0x100000>;
+			no-map;
+		};
+
+		mpss_region: memory@8e400000 {
+			reg = <0 0x8e400000 0 0x7800000>;
+			no-map;
+		};
+
+		venus_mem: memory@95c00000 {
+			reg = <0 0x95c00000 0 0x500000>;
+			no-map;
+		};
+
+		cdsp_mem: memory@96100000 {
+			reg = <0 0x96100000 0 0x800000>;
+			no-map;
+		};
+
+		mba_region: memory@96900000 {
+			reg = <0 0x96900000 0 0x200000>;
+			no-map;
+		};
+
+		slpi_mem: memory@96b00000 {
+			reg = <0 0x96b00000 0 0x1400000>;
+			no-map;
+		};
+
+		spss_mem: memory@97f00000 {
+			reg = <0 0x97f00000 0 0x100000>;
+			no-map;
+		};
+
+		/* Cont splash region set up by the bootloader */
+		cont_splash_mem: framebuffer@9d400000 {
+			reg = <0 0x9d400000 0 0x2400000>;
+			no-map;
+		};
+
+		/*
+		 * Same location and layout as the stock/TWRP kernels, so a
+		 * console log left here survives a warm reset and can be read
+		 * from /sys/fs/pstore in TWRP.
+		 */
+		ramoops@b0000000 {
+			compatible = "ramoops";
+			reg = <0 0xb0000000 0 0x400000>;
+			record-size = <0x40000>;
+			console-size = <0x40000>;
+			ftrace-size = <0x40000>;
+			pmsg-size = <0x200000>;
+			ecc-size = <0>;
+		};
+
+		rmtfs_mem: memory@f6301000 {
+			compatible = "qcom,rmtfs-mem";
+			reg = <0 0xf6301000 0 0x200000>;
+			no-map;
+
+			qcom,client-id = <1>;
+			qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
+		};
+	};
+
+	battery: battery {
+		compatible = "simple-battery";
+
+		/* 3400 mAh pack, 4.4 V float (downstream batterydata) */
+		charge-full-design-microamp-hours = <3400000>;
+		voltage-min-design-microvolt = <3400000>;
+		voltage-max-design-microvolt = <4400000>;
+		/* 1.95 A fast-charge ceiling; was hardcoded in qcom_smbx patch 0019. */
+		constant-charge-current-max-microamp = <1950000>;
+	};
+
+	/* Panel vci (3.0 V), switched by GPIO 35 per the downstream DT */
+	disp_vci_vreg: disp-vci-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "disp_vci_vreg";
+		gpio = <&tlmm 35 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <4000>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
+	/* Touch controller vdd (1.8 V), "disp_vddio_vreg" on GPIO 23 downstream */
+	ts_vdd_vreg: ts-vdd-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "ts_vdd";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		gpio = <&tlmm 23 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	vreg_s4a_1p8: vreg-s4a-1p8 {
+		compatible = "regulator-fixed";
+		regulator-name = "vreg_s4a_1p8";
+
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+};
+
+/* Only the rails used by UFS and USB; values match downstream dipper */
+&apps_rsc {
+	regulators-0 {
+		compatible = "qcom,pm8998-rpmh-regulators";
+		qcom,pmic-id = "a";
+
+		vreg_l1a_0p875: ldo1 {
+			regulator-min-microvolt = <880000>;
+			regulator-max-microvolt = <880000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-boot-on;
+		};
+
+		/*
+		 * WCN3990 Wi-Fi digital core (vdd-0.8-cx-mx) and secondary
+		 * antenna (vdd-3.3-ch1). Values match the Xiaomi SDM845
+		 * siblings beryllium/polaris and the stock dipper rail map;
+		 * required for ath10k_snoc probe (devm_regulator_bulk_get).
+		 */
+		vreg_l5a_0p8: ldo5 {
+			regulator-min-microvolt = <800000>;
+			regulator-max-microvolt = <800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l7a_1p8: ldo7 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l12a_1p8: ldo12 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/*
+		 * Panel vddio. Left on by the bootloader (downstream proxy
+		 * consumer).
+		 */
+		vreg_l14a_1p8: ldo14 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1880000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
+
+		vreg_l17a_1p3: ldo17 {
+			regulator-min-microvolt = <1304000>;
+			regulator-max-microvolt = <1304000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l20a_2p95: ldo20 {
+			regulator-min-microvolt = <2960000>;
+			regulator-max-microvolt = <2968000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l24a_3p075: ldo24 {
+			regulator-min-microvolt = <3088000>;
+			regulator-max-microvolt = <3088000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l23a_3p3: ldo23 {
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3312000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		vreg_l25a_3p3: ldo25 {
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3312000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/*
+		 * Touch avdd. Keep it a range with no initial mode, so nothing is
+		 * sent to RPMh for it until the touch driver enables it: a fixed
+		 * 3.3 V boot-on/always-on HPM description stopped the boot before
+		 * USB came up.
+		 */
+		vreg_l28a_3p3: ldo28 {
+			regulator-min-microvolt = <2856000>;
+			regulator-max-microvolt = <3312000>;
+		};
+
+		vreg_l26a_1p2: ldo26 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-boot-on;
+		};
+	};
+};
+
+/* Audio DSP (independent of the modem); firmware from the stock NON-HLOS image */
+&adsp_pas {
+	firmware-name = "qcom/sdm845/Xiaomi/dipper/adsp.mbn";
+	status = "okay";
+};
+
+&gcc {
+	protected-clocks = <GCC_QSPI_CORE_CLK>,
+			   <GCC_QSPI_CORE_CLK_SRC>,
+			   <GCC_QSPI_CNOC_PERIPH_AHB_CLK>,
+			   <GCC_LPASS_Q6_AXI_CLK>,
+			   <GCC_LPASS_SWAY_CLK>;
+};
+
+/*
+ * qcrypto traps to TrustZone and hard-resets dipper on SDM845. Keep it off
+ * on this board instead of disabling it in the shared sdm845.dtsi.
+ */
+&crypto {
+	status = "disabled";
+};
+
+&pm8998_gpios {
+	vol_up_pin_a: vol-up-active-state {
+		pins = "gpio6";
+		function = "normal";
+		input-enable;
+		bias-pull-up;
+		qcom,drive-strength = <PMIC_GPIO_STRENGTH_NO>;
+	};
+};
+
+&pm8998_resin {
+	linux,code = <KEY_VOLUMEDOWN>;
+	status = "okay";
+};
+
+/* LRA vibrator; play rate from the downstream DT (same as beryllium) */
+&pmi8998_haptics {
+	qcom,wave-play-rate-us = <4878>;
+	status = "okay";
+};
+
+&pmi8998_charger {
+	monitored-battery = <&battery>;
+	status = "okay";
+};
+
+&pmi8998_fg {
+	power-supplies = <&pmi8998_charger>;
+	monitored-battery = <&battery>;
+	status = "okay";
+};
+
+/*
+ * GPIOs 0-3 and 81-84 are owned by TrustZone (fingerprint/eSE SPI) on all
+ * Xiaomi SDM845 boards; touching their TLMM registers faults the kernel
+ * before USB comes up. Same ranges as beryllium, polaris and equuleus.
+ */
+&tlmm {
+	gpio-reserved-ranges = <0 4>, <81 4>;
+};
+
+&qupv3_id_0 {
+	status = "okay";
+};
+
+/* WCN3990 Bluetooth on UART6; its BT half is independent of the modem. */
+&uart6 {
+	pinctrl-0 = <&qup_uart6_4pin>;
+	status = "okay";
+
+	bluetooth {
+		compatible = "qcom,wcn3990-bt";
+
+		/*
+		 * Both halves come from the stock bt_firmware partition
+		 * (image/crnv21.bin and image/crbtfw21.tlv), extracted into
+		 * qca/Xiaomi/dipper/ by extract-dipper-firmware.sh:
+		 *
+		 *   [0] NVM       - this unit's RF calibration. The generic
+		 *                   upstream qca/crnv21.bin lacks it.
+		 *   [1] rampatch  - the chip patch MIUI validated against this
+		 *                   RF path. Kept out of the repo because it is
+		 *                   a Xiaomi blob, unlike the upstream copy.
+		 *
+		 * Paths are relative to the qca/ subdir under lib/firmware
+		 * (btqca.c:952 and :866 both prepend it), so the files must be
+		 * at qca/Xiaomi/dipper/. Same layout as Sony/tama,
+		 * OnePlus/enchilada and Xiaomi/polaris; the two-entry form
+		 * follows qcs615-ride.dts.
+		 *
+		 * btqca fails the whole setup if either file is missing, so a
+		 * kit built without them leaves Bluetooth dead --
+		 * assert-dipper-firmware.sh rejects such a kit.
+		 */
+		firmware-name = "Xiaomi/dipper/crnv21.bin",
+				"Xiaomi/dipper/crbtfw21.tlv";
+
+		/*
+		 * No local-bd-address here on purpose. The factory address lives
+		 * in persist/wlan_bt/bt.mac, which is not mounted at boot, and
+		 * hardcoding one device's value into the DT would give every unit
+		 * flashed with this image the same Bluetooth address.
+		 *
+		 * btqca instead derives the address from the SoC serial number
+		 * (patch 0036): socinfo exports it, every unit has its own serial,
+		 * and the value is stable across reboots so pairings survive.
+		 *
+		 * A DT address would still win if one were added back -- the hci
+		 * core fills hdev->public_addr from it before setup.
+		 */
+
+		vddio-supply = <&vreg_s4a_1p8>;
+		vddxo-supply = <&vreg_l7a_1p8>;
+		vddrf-supply = <&vreg_l17a_1p3>;
+		vddch0-supply = <&vreg_l25a_3p3>;
+		vddch1-supply = <&vreg_l23a_3p3>;
+		max-speed = <3200000>;
+	};
+};
+
+/*
+ * MSS / modem PIL. WCN3990's wlanmdsp.mbn is loaded onto this DSP through
+ * tqftpserv, so ath10k_snoc cannot reach FW_READY without it. Firmware is
+ * stock-signed and extracted from the user's own modem partition into the
+ * dipper-specific path (see extract-dipper-firmware.sh). On the known-bad
+ * RF unit the modem will crash-loop; that is a hardware limitation, not a
+ * reason to leave the node disabled on healthy devices.
+ */
+&mss_pil {
+	status = "okay";
+	firmware-name = "qcom/sdm845/Xiaomi/dipper/mba.mbn",
+			"qcom/sdm845/Xiaomi/dipper/modem.mbn";
+
+	/*
+	 * Let the kernel start the modem. The WCN3990 WLAN firmware runs inside
+	 * a modem protection domain on SDM845, so Wi-Fi stays dead until the
+	 * modem is up. Upstream leaves this to userspace because rmtfs has to
+	 * provide EFS data first; here the rootfs (holding mba.mbn/modem.mbn) is
+	 * mounted at 2.2 s in the initramfs, well before this probes at 5.4 s,
+	 * and the load is asynchronous. Opting in removes the last userspace
+	 * dependency of the Wi-Fi chain.
+	 */
+	qcom,auto-boot;
+};
+
+/* WCN3990 Wi-Fi: ath10k_snoc binding on sdm845.dtsi's wifi@18800000. */
+&wifi {
+	status = "okay";
+
+	vdd-0.8-cx-mx-supply = <&vreg_l5a_0p8>;
+	vdd-1.8-xo-supply = <&vreg_l7a_1p8>;
+	vdd-1.3-rfa-supply = <&vreg_l17a_1p3>;
+	vdd-3.3-ch0-supply = <&vreg_l25a_3p3>;
+	vdd-3.3-ch1-supply = <&vreg_l23a_3p3>;
+
+	/* No qcom,calibration-variant here on purpose. Mainline beryllium sets
+	 * "xiaomi_beryllium" to pick its entry in board-2.bin, but the WCN3990
+	 * firmware we sideload reports the "non-bmi" feature, so ath10k skips the
+	 * entire board-data block (core.c: ath10k_core_start_firmware) and qmi.c
+	 * never runs its MSA_READY/BDF download either -- board-2.bin is never
+	 * read on this device, so the property would be a no-op. Verified with
+	 * ath10k_core.debug_mask=0x20: no "boot using board name" is ever logged.
+	 */
+
+	/*
+	 * Xiaomi WCN3990 firmware rejects the host-capability request with
+	 * error 90, so skip it entirely. qmi.c checks this bit before calling
+	 * ath10k_qmi_host_cap_send_sync(), so the 8bit variant of the same
+	 * request (qcom,snoc-host-cap-8bit-quirk) can never be reached and is
+	 * not set.
+	 */
+	qcom,snoc-host-cap-skip-quirk;
+};
+
+/*
+ * Venus video codec: gives the V4L2 nodes a userspace VA-API stack
+ * (v4l2-request) can drive for hardware decode in Game Mode.
+ *
+ * The firmware name must be the device-signed one. The redistributable
+ * qcom/venus-5.2/venus.mbn loads on db845c, but Xiaomi's TZ rejects it here:
+ * qcom_scm_pas_init_image() returns -EINVAL and venus_boot() reports "fail to
+ * load video firmware" (observed on hardware). Same situation as zap/adsp.
+ */
+&venus {
+	firmware-name = "qcom/sdm845/Xiaomi/dipper/venus.mbn";
+	status = "okay";
+};
+
+/*
+ * IPA. This unit has no working cellular data path, so the interface is of
+ * no use by itself; it is enabled because the modem's data path expects the
+ * IPA GSI to come up. Firmware is Xiaomi-signed and extracted from the stock
+ * vendor image (firmware/ipa_fws.elf), hence the device directory, matching
+ * the other signed blobs.
+ */
+&ipa {
+	qcom,gsi-loader = "self";
+	memory-region = <&ipa_fw_mem>;
+	firmware-name = "qcom/sdm845/Xiaomi/dipper/ipa_fws.mbn";
+	status = "okay";
+};
+
+&qupv3_id_1 {
+	status = "okay";
+};
+
+&gpi_dma1 {
+	status = "okay";
+};
+
+&i2c14 {
+	status = "okay";
+	/* Known-good path from the previously tested kit: GPI DMA at 400kHz.
+	 * Do not add qcom,no-dma-support; PIO probes with -110 on this unit. */
+	clock-frequency = <400000>;
+
+	/* ST FingerTip FTS5 ("st,fts" downstream). The FTS5 protocol is
+	 * selected by "st,stmfts5"; the kernel's stmfts driver must carry the
+	 * sdm845-mainline FTS5 support (v4+) or it will fail to read the
+	 * controller's info block. */
+	touchscreen@49 {
+		compatible = "st,stmfts5";
+		reg = <0x49>;
+		interrupts-extended = <&tlmm 31 IRQ_TYPE_LEVEL_LOW>;
+		avdd-supply = <&vreg_l28a_3p3>;
+		vdd-supply = <&ts_vdd_vreg>;
+		reset-gpios = <&tlmm 32 GPIO_ACTIVE_LOW>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2248>;
+	};
+};
+
+&gpi_dma0 {
+	status = "okay";
+};
+
+&i2c5 {
+	status = "okay";
+
+	/* Speaker amplifier (mono, bottom speaker) */
+	tas2557: audio-codec@4c {
+		compatible = "ti,tas2557";
+		reg = <0x4c>;
+		#sound-dai-cells = <1>;
+		ti,cdc-reset-gpios = <&tlmm 76 GPIO_ACTIVE_HIGH>;
+		/*
+		 * Device-signed uCDSP image, so it lives with the other signed
+		 * blobs in the machine directory instead of the firmware root.
+		 * The driver takes two names (PG2.1, then PG1.0) and falls back
+		 * to its built-in ones when the entry is absent; this unit has
+		 * PG2.1 silicon, and no PG1.0 image is shipped.
+		 */
+		firmware-name = "qcom/sdm845/Xiaomi/dipper/tas2557_uCDSP.bin";
+
+		/* Written out as downstream does. The driver treats a missing
+		 * property as false but logs a dev_err while looking it up, so
+		 * the explicit value only keeps the boot log clean. */
+		ti,bypass-tmax = <0>;
+	};
+};
+
+/* The amplifier uses one SD line of QUAT MI2S, as on beryllium */
+&q6afedai {
+	dai@22 {
+		reg = <QUATERNARY_MI2S_RX>;
+		qcom,sd-lines = <0>;
+	};
+};
+
+&q6asmdai {
+	dai@0 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+	};
+
+	dai@1 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+	};
+
+	dai@2 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA3>;
+	};
+};
+
+&sound {
+	compatible = "qcom,db845c-sndcard", "qcom,sdm845-sndcard";
+	pinctrl-0 = <&quat_mi2s_active &quat_mi2s_sd0_active>;
+	pinctrl-names = "default";
+	model = "Xiaomi Mi 8";
+	/*
+	 * Mic biases as in the downstream sdm845-tavil-snd-card routing. The
+	 * ADCs also need the codec MCLK: without it a capture-only stream
+	 * (no SLIMbus playback running) records digital silence.
+	 */
+	audio-routing =
+		"RX_BIAS", "MCLK",
+		"ADC1", "MCLK",
+		"ADC2", "MCLK",
+		"ADC3", "MCLK",
+		"AMIC1", "MIC BIAS4",
+		"AMIC2", "MIC BIAS2",
+		"AMIC3", "MIC BIAS1";
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		};
+	};
+
+	mm3-dai-link {
+		link-name = "MultiMedia3";
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		};
+	};
+
+	speaker-dai-link {
+		link-name = "Speaker Playback";
+		cpu {
+			sound-dai = <&q6afedai QUATERNARY_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&tas2557 0>;
+		};
+	};
+
+	slim-dai-link {
+		link-name = "SLIM Playback";
+		cpu {
+			sound-dai = <&q6afedai SLIMBUS_0_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&wcd9340 0>;
+		};
+	};
+
+	slimcap-dai-link {
+		link-name = "SLIM WCD Capture";
+		cpu {
+			sound-dai = <&q6afedai SLIMBUS_0_TX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&wcd9340 1>; /* AIF1_CAP */
+		};
+	};
+};
+
+&wcd9340 {
+	reset-gpios = <&tlmm 64 GPIO_ACTIVE_HIGH>;
+	vdd-buck-supply = <&vreg_s4a_1p8>;
+	vdd-buck-sido-supply = <&vreg_s4a_1p8>;
+	vdd-tx-supply = <&vreg_s4a_1p8>;
+	vdd-rx-supply = <&vreg_s4a_1p8>;
+	vdd-io-supply = <&vreg_s4a_1p8>;
+	qcom,micbias1-microvolt = <2700000>;
+	qcom,micbias2-microvolt = <1800000>;
+	qcom,micbias3-microvolt = <2700000>;
+	qcom,micbias4-microvolt = <2700000>;
+};
+
+&ufs_mem_hc {
+	status = "okay";
+
+	reset-gpios = <&tlmm 150 GPIO_ACTIVE_LOW>;
+
+	vcc-supply = <&vreg_l20a_2p95>;
+	vcc-max-microamp = <600000>;
+};
+
+&ufs_mem_phy {
+	status = "okay";
+
+	vdda-phy-supply = <&vreg_l1a_0p875>;
+	vdda-pll-supply = <&vreg_l26a_1p2>;
+};
+
+&usb_1 {
+	status = "okay";
+};
+
+&usb_1_dwc3 {
+	dr_mode = "peripheral";
+	/* The Mi 8's Type-C port is USB 2.0 only (as downstream) */
+	maximum-speed = "high-speed";
+};
+
+&usb_1_hsphy {
+	status = "okay";
+
+	vdd-supply = <&vreg_l1a_0p875>;
+	vdda-pll-supply = <&vreg_l12a_1p8>;
+	vdda-phy-dpdm-supply = <&vreg_l24a_3p075>;
+
+	qcom,imp-res-offset-value = <8>;
+	qcom,hstx-trim-value = <QUSB2_V2_HSTX_TRIM_21_6_MA>;
+	qcom,preemphasis-level = <QUSB2_V2_PREEMPHASIS_5_PERCENT>;
+	qcom,preemphasis-width = <QUSB2_V2_PREEMPHASIS_WIDTH_HALF_BIT>;
+};
+
+/* Referenced by usb_1_dwc3; downstream dipper enables it as well */
+&usb_1_qmpphy {
+	status = "okay";
+
+	vdda-phy-supply = <&vreg_l26a_1p2>;
+	vdda-pll-supply = <&vreg_l1a_0p875>;
+};
+
+/* Adreno 630; the zap shader is Xiaomi-signed (vendor/firmware/a630_zap.elf) */
+&gpu {
+	status = "okay";
+};
+
+&gpu_zap_shader {
+	firmware-name = "qcom/sdm845/Xiaomi/dipper/a630_zap.mbn";
+};
+
+/*
+ * Keep the display enabled. The bootloader leaves MDSS scanning out its
+ * splash screen from DDR; if no driver owns it, nothing votes for that
+ * memory path, and once the interconnect providers reach sync_state() the
+ * next cluster power collapse hangs the SoC (~16 s into boot).
+ */
+&mdss {
+	status = "okay";
+};
+
+&mdss_dsi0 {
+	vdda-supply = <&vreg_l26a_1p2>;
+	status = "okay";
+
+	panel@0 {
+		compatible = "samsung,ea8074";
+		reg = <0>;
+
+		reset-gpios = <&tlmm 6 GPIO_ACTIVE_LOW>;
+		vddio-supply = <&vreg_l14a_1p8>;
+		vci-supply = <&disp_vci_vreg>;
+
+		pinctrl-0 = <&sde_dsi_active &sde_te_active>;
+		pinctrl-1 = <&sde_dsi_suspend &sde_te_suspend>;
+		pinctrl-names = "default", "sleep";
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&mdss_dsi0_phy {
+	vdds-supply = <&vreg_l1a_0p875>;
+	status = "okay";
+};
+
+&tlmm {
+	sde_dsi_active: sde-dsi-active-state {
+		pins = "gpio6";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	sde_dsi_suspend: sde-dsi-suspend-state {
+		pins = "gpio6";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	sde_te_active: sde-te-active-state {
+		pins = "gpio10";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	hall_sensor_default: hall-sensor-default-state {
+		pins = "gpio124";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		input-enable;
+	};
+
+	sde_te_suspend: sde-te-suspend-state {
+		pins = "gpio10";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+};
+
+/*
+ * The bootloader leaves PS_HOLD set, so clearing it is the only way to let
+ * PM8998 cut the rails on poweroff. Without this node the kernel has no
+ * poweroff handler and falls back to halt: userspace exits, USB goes away,
+ * but the panel keeps scanning out the last frame.
+ */
+&soc {
+	restart@c264000 {
+		compatible = "qcom,pshold";
+		reg = <0 0x0c264000 0 0x4>;
+	};
+};

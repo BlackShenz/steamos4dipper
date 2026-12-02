@@ -1,0 +1,15 @@
+[Unit]
+Description=Qualcomm remote filesystem (modem EFS) for SDM845
+ConditionPathExists=/usr/bin/rmtfs
+After=qrtr-ns.service
+Wants=qrtr-ns.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/mkdir -p /var/lib/rmtfs
+ExecStart=/usr/bin/rmtfs -P /var/lib/rmtfs
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

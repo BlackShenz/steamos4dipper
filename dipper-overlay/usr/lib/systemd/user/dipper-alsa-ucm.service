@@ -1,0 +1,16 @@
+[Unit]
+Description=@DEVICE_NAME@ HiFi UCM routes
+ConditionPathExists=/usr/bin/alsaucm
+# The earpiece node (etc/pipewire/pipewire.conf.d/99-dipper-earpiece.conf)
+# opens hw:0,1 while PipeWire starts, before WirePlumber/ACP can enable the
+# card, so the FE->BE routes must already be on. Without this unit the open
+# fails and PipeWire exits until pipewire.socket hits its start limit.
+Before=pipewire.service pipewire-pulse.service wireplumber.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/alsaucm -c "@UCM_CARD@" set _verb HiFi
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target

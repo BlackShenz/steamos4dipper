@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/ShadowBlip/InputPlumber/main/rootfs/usr/share/inputplumber/schema/composite_device_v1.json
+# @DEVICE_NAME@ (dipper, SDM845): volume keys -> Guide / QuickAccess.
+# The power key is intentionally not claimed so suspend/resume stays with the
+# system power-button daemon. Bluetooth gamepads are handled by upstream
+# InputPlumber profiles and must not be shadowed here.
+version: 1
+kind: CompositeDevice
+name: @DEVICE_NAME@
+
+matches:
+  - udev:
+      sys_path: /sys/firmware/devicetree/base
+      attributes:
+        - name: model
+          value: @DEVICE_NAME@
+
+single_source: false
+
+source_devices:
+  - group: gamepad
+    evdev:
+      name: gpio-keys
+      handler: event*
+    capability_map_id: dipper_keys
+  - group: gamepad
+    evdev:
+      name: pm8941_resin
+      phys_path: pm8941_resin/input0
+      handler: event*
+    capability_map_id: dipper_keys
+
+options:
+  auto_manage: true
+
+target_devices:
+  - deck-uhid
+  - keyboard

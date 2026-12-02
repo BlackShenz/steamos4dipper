@@ -1,0 +1,119 @@
+From: dipper-port
+Subject: [PATCH] wifi: ath10k: derive the permanent MAC from the SoC serial
+
+WCN3990 boards carry no usable Wi-Fi address: the bootloader passes no
+local-mac-address in DT and the calibration data does not include one, so
+ath10k falls back to eth_random_addr() at probe time on every boot.
+
+That is not merely cosmetic. NetworkManager stores a profile's
+802-11-wireless.mac-address as a *match* condition -- "Match the permanent MAC
+address of the device" (NetworkManager.conf(5)) -- so a profile saved during
+one boot stops matching the next, auto-connect fails and the user is asked for
+the passphrase again. Observed here as three duplicate profiles for one SSID,
+each pinned to a different random address, and as "Wi-Fi forgot my password
+after every reboot".
+
+Deriving the address from the SoC serial keeps it stable across reboots and
+unique per unit with nothing outside the driver. Same approach as the
+Bluetooth address in btqca.c (patch 0036), and the same one ROCKNIX uses for
+its SM4450/SM6115 devices (0045-drivers-use-soc-serial-for-wifi-and-bluetooth).
+
+A DT-supplied local-mac-address still wins: device_get_mac_address() in
+core.c fills ar->mac_addr before this point, so the generated address is only
+used when nobody supplied one.
+
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -16,6 +16,7 @@
+ #include <linux/of.h>
+ #include <linux/bitfield.h>
+ #include <linux/random.h>
++#include <linux/hex.h>
+ 
+ #include "hif.h"
+ #include "core.h"
+@@ -29,6 +30,67 @@
+ #include "wow.h"
+ #include "leds.h"
+ 
++extern const char *qcom_serial_number;
++
++/*
++ * WCN3990 boards carry no usable Wi-Fi address: the bootloader passes no
++ * local-mac-address in DT and the calibration data does not include one, so
++ * ath10k falls back to eth_random_addr() on every boot. That is not harmless
++ * here -- NetworkManager profiles store the permanent address as a *match*
++ * condition ("mac-address" matches the device's permanent MAC), and
++ * WCN3990's permanent address is regenerated each boot, so every saved
++ * profile stops matching and the user is asked for the passphrase again.
++ *
++ * Deriving the address from the SoC serial keeps it stable across reboots and
++ * unique per unit, with nothing outside the driver. Same approach as the
++ * Bluetooth address in btqca.c (patch 0036).
++ *
++ * The serial is decimal digits, so "1069743628" yields 02:03:7f:74:36:28:
++ * the OUI bytes, then the last three hex-digit pairs of the serial.
++ */
++static int ath10k_mac_from_serial(struct ath10k *ar, u8 *addr)
++{
++	const char *serial = qcom_serial_number;
++	size_t len;
++	int i;
++
++	if (!serial) {
++		ath10k_warn(ar, "no SoC serial number; cannot derive MAC\n");
++		return -EINVAL;
++	}
++
++	len = strlen(serial);
++	if (len < 6) {
++		ath10k_warn(ar, "SoC serial too short (%zu) for a MAC address\n", len);
++		return -EINVAL;
++	}
++
++	/*
++	 * 02:03:7f, not 00:03:7f: the locally-administered bit keeps this
++	 * distinct from the Bluetooth address btqca derives from the same
++	 * serial (patch 0036), so one unit never ends up with a WLAN and a
++	 * BD_ADDR that look identical to network tooling.
++	 */
++	addr[0] = 0x02;
++	addr[1] = 0x03;
++	addr[2] = 0x7f;
++
++	for (i = 0; i < 3; i++) {
++		int hi = hex_to_bin(serial[len - 6 + i * 2]);
++		int lo = hex_to_bin(serial[len - 6 + i * 2 + 1]);
++
++		if (hi < 0 || lo < 0) {
++			ath10k_warn(ar, "non-hex SoC serial suffix '%.6s'\n",
++				    serial + len - 6);
++			return -EINVAL;
++		}
++
++		addr[3 + i] = (hi << 4) | lo;
++	}
++
++	return 0;
++}
++
+ /*********/
+ /* Rates */
+ /*********/
+@@ -9997,8 +10059,14 @@
+ 	int ret;
+ 
+ 	if (!is_valid_ether_addr(ar->mac_addr)) {
+-		ath10k_warn(ar, "invalid MAC address; choosing random\n");
+-		eth_random_addr(ar->mac_addr);
++		/* A DT local-mac-address would already be in ar->mac_addr by
++		 * now (device_get_mac_address in core.c), so reaching this
++		 * point means nobody supplied one. */
++		if (ath10k_mac_from_serial(ar, ar->mac_addr) == 0)
++			ath10k_info(ar, "MAC address %pM derived from SoC serial\n",
++				    ar->mac_addr);
++		else
++			eth_random_addr(ar->mac_addr);
+ 	}
+ 	SET_IEEE80211_PERM_ADDR(ar->hw, ar->mac_addr);
+ 

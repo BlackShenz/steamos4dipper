@@ -1,0 +1,14 @@
+[Unit]
+Description=dipper first boot: grow rootfs to the userdata partition
+ConditionPathExists=/var/lib/dipper-firstboot-pending
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/steamos-arm/dipper-firstboot
+
+[Install]
+WantedBy=sysinit.target

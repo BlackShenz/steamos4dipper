@@ -1,0 +1,18 @@
+# 上游参考仓库
+reference/
+
+# 构建产物与中间状态，全部可重建
+work/
+kit/
+
+# 本机一次性脚本与辅助二进制，不属于发布内容
+tools/
+
+# 日志 / 本地 IDE 与工具状态
+*.log
+.codebuddy/
+.vscode/
+
+# Python bytecode from the assertion scripts
+__pycache__/
+*.pyc

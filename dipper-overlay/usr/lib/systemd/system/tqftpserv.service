@@ -1,0 +1,16 @@
+[Unit]
+Description=QRTFTP server - serves wlanmdsp.mbn to the WLAN DSP
+After=qrtr-ns.service rmtfs.service
+Wants=qrtr-ns.service rmtfs.service
+# Only meaningful when both the daemon and the signed WLAN DSP firmware exist.
+ConditionPathExists=/usr/bin/tqftpserv
+ConditionPathExists=/usr/lib/firmware/qcom/sdm845/wlanmdsp.mbn
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tqftpserv -f /usr/lib/firmware
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

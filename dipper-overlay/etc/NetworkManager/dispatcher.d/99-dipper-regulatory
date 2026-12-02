@@ -1,0 +1,26 @@
+#!/bin/sh
+# Apply the editable wireless country when NetworkManager starts or a Wi-Fi
+# interface comes up. NetworkManager passes: <interface> <action> ...
+set -u
+
+case "${2:-}" in
+  up)
+    [ -d "/sys/class/net/${1:-}/wireless" ] || exit 0
+    ;;
+  connectivity-change)
+    # A disconnected wlan0 never produces "up"; NM still emits this at
+    # startup, so the country is applied once instead of waiting for Wi-Fi.
+    ;;
+  *) exit 0 ;;
+esac
+[ -x /usr/bin/iw ] || exit 0
+
+conf=/etc/steamos-arm/regulatory.conf
+[ -r "$conf" ] || exit 0
+# shellcheck disable=SC1090
+. "$conf"
+
+case "${COUNTRY:-}" in
+  [A-Z][A-Z]) /usr/bin/iw reg set "$COUNTRY" ;;
+  *) exit 0 ;;
+esac

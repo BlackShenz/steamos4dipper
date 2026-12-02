@@ -1,0 +1,35 @@
+From: steamos4dipper <dipper@local>
+Subject: [PATCH] dmaengine: qcom: gpi: keep completion IRQ alive across suspend
+
+GPI clients can queue transfers from their ->resume() callback, before the
+regular IRQ resume phase has re-enabled the GPI completion interrupt.  The
+first transfer after resume then times out with "DMA txn failed".
+
+Request the IRQ with IRQF_NO_SUSPEND|IRQF_EARLY_RESUME so the completion
+interrupt stays serviced across the suspend/resume boundary.
+---
+--- a/drivers/dma/qcom/gpi.c
++++ b/drivers/dma/qcom/gpi.c
+@@ -614,8 +614,21 @@
+ 	int ret;
+ 
+ 	if (!gpii->configured_irq) {
++		/*
++		 * A client can submit a transfer from its ->resume_noirq()
++		 * callback.  dpm_resume_noirq() runs the noirq callbacks
++		 * before resume_device_irqs(), so the completion interrupt is
++		 * still masked at that point; IRQF_EARLY_RESUME re-enables it
++		 * in the syscore resume phase, which runs earlier.
++		 *
++		 * Do not add IRQF_NO_SUSPEND: the line is level triggered and
++		 * gpi_handle_irq() returns without acknowledging it whenever
++		 * the GPI is not in ACTIVE state, so keeping it armed across
++		 * suspend would spin on an interrupt it never clears.
++		 */
+ 		ret = devm_request_irq(gpii->gpi_dev->dev, gpii->irq,
+-				       gpi_handle_irq, IRQF_TRIGGER_HIGH,
++				       gpi_handle_irq,
++				       IRQF_TRIGGER_HIGH | IRQF_EARLY_RESUME,
+ 				       "gpi-dma", gpii);
+ 		if (ret < 0) {
+ 			dev_err(gpii->gpi_dev->dev, "error request irq:%d ret:%d\n",

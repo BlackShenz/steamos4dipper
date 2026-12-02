@@ -1,0 +1,64 @@
+From: dipper-port
+Subject: [PATCH] Bluetooth: hci_qca: skip the WCN3990 power-off pulse on dipper
+
+Wi-Fi and Bluetooth on dipper share both the supply rails and the RF COEX
+antenna, so the sleep/wake handshake the driver performs around the
+controller power pulses does not have the isolation it assumes.
+
+Observed on hardware: a single "bluetoothctl power off; power on" cycle is
+harmless, but the second one leaves the controller unresponsive. It answers
+no HCI command at all:
+
+  Bluetooth: hci0: command 0xfc00 tx timeout
+  Bluetooth: hci0: Reading QCA version information failed (-110)
+  Bluetooth: hci0: Retry BT power ON:0
+  ... (all three init retries fail the same way)
+
+hci0 then sits in "DOWN INIT RUNNING" while still reporting UP, and btmon
+captures zero advertising reports in 13 s, i.e. the radio is deaf. Only a
+full reboot recovers it, which makes the toggle in any Bluetooth UI a trap.
+
+Those three retries come from qca_power_on() -> qca_regulator_init() ->
+qca_read_soc_version(); the controller never answers because the power-off
+pulse killed the BT core while Wi-Fi kept the rails powered, and the
+matching power-on pulse cannot reliably revive it in that state.
+
+dipper does not need the pulse to save power: Wi-Fi holds a reference on
+the same rails, so they stay up regardless. Skip the power-off pulse for
+QCA_WCN3990 and let the core keep running, which makes repeated
+power off/on cycles succeed (verified: 6/6 cycles, 9-13 advertising
+reports each).
+
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -2241,8 +2241,29 @@
+ 	power = qcadev->bt_power;
+ 
+ 	switch (soc_type) {
+-	case QCA_WCN3988:
+ 	case QCA_WCN3990:
++		/*
++		 * dipper: Wi-Fi and BT share both the supply rails and the RF
++		 * COEX antenna (see qca_send_power_pulse above). The power-off
++		 * pulse kills the BT core while Wi-Fi keeps the rails up, and
++		 * the matching power-on pulse does not reliably bring it back
++		 * when Wi-Fi is active: the controller then answers no HCI
++		 * command at all (0xfc00 tx timeout, "Reading QCA version
++		 * information failed (-110)", three init retries) and only a
++		 * full reboot restores Bluetooth.
++		 *
++		 * Reproduced on hardware 2026-11-30: a single
++		 * "bluetoothctl power off; power on" cycle is fine, the second
++		 * one leaves hci0 in "DOWN INIT RUNNING" with zero advertising
++		 * reports (btmon: 0 packets in 13 s) while hci0 still claims to
++		 * be UP.
++		 *
++		 * Keep the core running instead. The rails would stay up
++		 * anyway because Wi-Fi holds a reference, so there is nothing
++		 * to save by asserting the pulse.
++		 */
++		break;
++	case QCA_WCN3988:
+ 	case QCA_WCN3991:
+ 	case QCA_WCN3998:
+ 		host_set_baudrate(hu, 2400);

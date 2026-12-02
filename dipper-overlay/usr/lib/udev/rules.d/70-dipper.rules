@@ -1,0 +1,21 @@
+# Xiaomi Mi 8 (dipper) input plumbing.
+#
+# Volume keys are claimed only through InputPlumber's DT-model-gated profile.
+# The power key is deliberately tagged for steamos-powerbuttond: without
+# STEAMOS_POWER_BUTTON that daemon enumerates all event devices, finds none,
+# exits 0, and suspend/power menu silently stop working.
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="pm8941_pwrkey", ENV{STEAMOS_POWER_BUTTON}="1"
+
+# The touchscreen deliberately has no rule here.
+#
+# Earlier revisions set ID_INPUT_TOUCHSCREEN=1 and an identity
+# LIBINPUT_CALIBRATION_MATRIX on event devices named "stmfts". Both were
+# redundant: libinput classifies the device as a touchscreen from its absolute
+# axes, and gets the size from touchscreen-size-x/y in the DT node -- measured
+# as 108x225mm on hardware. The identity matrix is libinput's default, so it
+# cancelled out as well.
+#
+# Keeping them would mislead: they suggest the kernel or udev is not reporting
+# the device properly, sending the next reader after a problem that does not
+# exist. They also pin behaviour to the evdev name, which is not guaranteed to
+# stay "stmfts" if the driver or the compatible string ever changes.

@@ -1,0 +1,96 @@
+From: steamos4dipper <dipper@local>
+Subject: [PATCH] input: stmfts: restore scan mode after resume, skip blocking I2C in suspend
+
+The STMFTS5 input device stays open across system suspend, so
+stmfts5_input_open() is not called again on resume.  The chip comes back
+from its reset in the post-reset idle state and never raises touch
+interrupts, so re-apply the scan mode from stmfts5_configure().
+
+While entering system suspend the GENI I2C controller may already have its
+runtime PM disabled, and the best-effort SLEEP_IN writes then block until
+the transfer timeout.  Skip those writes when the system is not fully
+resumed; the reset GPIO and regulators still power the chip down.
+---
+--- a/drivers/input/touchscreen/stmfts.c
++++ b/drivers/input/touchscreen/stmfts.c
+@@ -13,11 +13,13 @@
+ #include <linux/input/touchscreen.h>
+ #include <linux/interrupt.h>
+ #include <linux/irq.h>
++#include <linux/kernel.h>
+ #include <linux/leds.h>
+ #include <linux/module.h>
+ #include <linux/of_device.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/regulator/consumer.h>
++#include <linux/suspend.h>
+ 
+ /* I2C commands */
+ #define STMFTS_READ_INFO			0x80
+@@ -952,6 +954,7 @@
+ static int stmfts5_configure(struct stmfts_data *sdata)
+ {
+ 	u8 event[STMFTS_EVENT_SIZE];
++	bool running;
+ 	int ret;
+ 
+ 	/* Verify I2C communication */
+@@ -963,12 +966,47 @@
+ 
+ 	enable_irq(sdata->client->irq);
+ 
++	/*
++	 * The input device stays open across system suspend, so
++	 * stmfts5_input_open() is not called again on resume.  Re-apply the
++	 * scan mode here, otherwise the chip stays in its post-reset idle
++	 * state and never raises touch interrupts.
++	 */
++	mutex_lock(&sdata->mutex);
++	running = sdata->running;
++	mutex_unlock(&sdata->mutex);
++
++	if (running) {
++		ret = stmfts5_set_scan_mode(sdata,
++					    STMFTS5_SCAN_ACTIVE_MULTI_TOUCH);
++		if (ret < 0) {
++			/*
++			 * Leave the IRQ disabled again: the chip is about to
++			 * be powered down by the caller, and the touch line is
++			 * level triggered, so an armed handler would spin on an
++			 * interrupt it cannot clear.
++			 */
++			disable_irq(sdata->client->irq);
++			dev_err(&sdata->client->dev,
++				"failed to restore scan mode: %d\n", ret);
++			return ret;
++		}
++	}
++
+ 	return 0;
+ }
+ 
+ static void stmfts5_chip_power_off(struct stmfts_data *sdata)
+ {
+-	i2c_smbus_write_byte(sdata->client, STMFTS_SLEEP_IN);
++	/*
++	 * During system suspend the GENI I2C controller may already have its
++	 * runtime PM disabled, so this best-effort SLEEP_IN write can block
++	 * until the transfer timeout.  The reset GPIO and regulators below
++	 * still power the chip down; skip the write when entering system
++	 * suspend.
++	 */
++	if (pm_suspend_target_state == PM_SUSPEND_ON)
++		i2c_smbus_write_byte(sdata->client, STMFTS_SLEEP_IN);
+ 	msleep(20);
+ }
+ 
+@@ -1194,6 +1232,9 @@
+ 	struct stmfts_data *sdata = dev_get_drvdata(dev);
+ 	int ret;
+ 
++	if (pm_suspend_target_state != PM_SUSPEND_ON)
++		return 0;
++
+ 	ret = i2c_smbus_write_byte(sdata->client, STMFTS_SLEEP_IN);
+ 	if (ret)
+ 		dev_warn(dev, "failed to suspend device: %d\n", ret);

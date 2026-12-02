@@ -1,0 +1,4 @@
+#!/bin/sh
+# Frame health-check and RUNSTEAM call `steamvr`. Non-Frame handhelds must not
+# start OpenVR/SteamVR, so provide a harmless stub on the 99-handheld PATH.
+exit 0
